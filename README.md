@@ -199,3 +199,4 @@ curl -X DELETE "$CONVEX_HTTP_URL/providers" \
   -d '{"providerId":"REPLACE_PROVIDER_ID"}'
 ```
 # MAD-FINAL
+# ZeroWaste-Application
