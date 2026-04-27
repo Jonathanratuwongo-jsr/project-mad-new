@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, FlatList, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
+import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '@/contexts/AuthContext';
 import { runConvexAction, runConvexMutation, runConvexQuery } from '@/lib/convexClient';
 import { FoodCard } from '@/components/FoodCard';
@@ -75,20 +76,66 @@ export function AdminScreen({ navigation }: Props) {
     return Number(digitsOnly);
   };
 
-  const onAnalyzeImage = async () => {
+  const onPickImage = async (useCamera: boolean) => {
+    const permission = useCamera 
+      ? await ImagePicker.requestCameraPermissionsAsync() 
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    
+    if (!permission.granted) {
+      Alert.alert('Permission', 'Izin kamera/galeri diperlukan untuk fitur ini.');
+      return;
+    }
+
+    const result = useCamera
+      ? await ImagePicker.launchCameraAsync({ base64: true, quality: 0.7 })
+      : await ImagePicker.launchImageLibraryAsync({ base64: true, quality: 0.7 });
+
+    if (!result.canceled && result.assets[0]) {
+      const asset = result.assets[0];
+      // Note: In a real app, you would upload to Convex storage first.
+      // For instant analysis, we send the base64.
+      if (asset.base64) {
+        onAnalyzeBase64(asset.base64, asset.mimeType || 'image/jpeg');
+      }
+      if (asset.uri) setImageUrl(asset.uri); // Temporary URI for preview
+    }
+  };
+
+  const onAnalyzeBase64 = async (base64: string, mimeType: string) => {
+    setAnalyzing(true);
+    try {
+      const result: any = await runConvexAction('ai:analyzeFoodImage', { 
+        base64Data: base64,
+        mimeType: mimeType
+      });
+      if (result) {
+        if (result.name) setName(result.name);
+        if (result.description) setDescription(result.description);
+        if (result.category) setCategory(result.category);
+        if (result.allergens) setAllergens(result.allergens);
+        Alert.alert('AI Success', 'Berhasil menganalisis foto lokal Anda!');
+      }
+    } catch (error) {
+      Alert.alert('AI Error', error instanceof Error ? error.message : 'Gagal memproses gambar.');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const onAnalyzeUrl = async () => {
     if (!imageUrl.trim()) {
-      Alert.alert('Validation', 'Harap isi URL Gambar terlebih dahulu sebelum menggunakan AI.');
+      Alert.alert('Validation', 'Harap isi URL Gambar terlebih dahulu.');
       return;
     }
     setAnalyzing(true);
     try {
       const result: any = await runConvexAction('ai:analyzeFoodImage', { imageUrl: imageUrl.trim() });
       if (result) {
-        if (result.name && !name) setName(result.name);
+        if (result.name) setName(result.name);
         if (result.description) setDescription(result.description);
         if (result.category) setCategory(result.category);
         if (result.allergens) setAllergens(result.allergens);
-        Alert.alert('AI Success', 'Berhasil menganalisis gambar dalam kurang dari 10 detik!');
+        Alert.alert('AI Success', 'Berhasil menganalisis gambar URL!');
       }
     } catch (error) {
       Alert.alert('AI Error', error instanceof Error ? error.message : 'Gagal memproses gambar.');
@@ -240,11 +287,31 @@ export function AdminScreen({ navigation }: Props) {
           <TextInput placeholder="Name" placeholderTextColor={colors.muted} value={name} onChangeText={setName} style={styles.input} />
           <TextInput placeholder="Restaurant name" placeholderTextColor={colors.muted} value={restaurantName} onChangeText={setRestaurantName} style={styles.input} />
           
-          <View style={styles.aiRow}>
-            <TextInput placeholder="Image URL" placeholderTextColor={colors.muted} value={imageUrl} onChangeText={setImageUrl} autoCapitalize="none" style={[styles.input, { flex: 1, marginBottom: 0 }]} />
-            <TouchableOpacity style={styles.aiButton} onPress={onAnalyzeImage} disabled={analyzing}>
-              <Text style={styles.aiButtonText}>{analyzing ? 'Menganalisis...' : '✨ AI Tag'}</Text>
-            </TouchableOpacity>
+          <View style={styles.aiSection}>
+            <Text style={styles.label}>Foto Makanan (AI Auto-Tag)</Text>
+            <View style={styles.mediaButtons}>
+              <TouchableOpacity style={styles.mediaButton} onPress={() => onPickImage(true)} disabled={analyzing}>
+                <Text style={styles.mediaButtonText}>📸 Ambil Foto</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.mediaButton} onPress={() => onPickImage(false)} disabled={analyzing}>
+                <Text style={styles.mediaButtonText}>🖼️ Galeri</Text>
+              </TouchableOpacity>
+            </View>
+            
+            <View style={styles.aiRow}>
+              <TextInput 
+                placeholder="Atau masukkan URL Gambar" 
+                placeholderTextColor={colors.muted} 
+                value={imageUrl} 
+                onChangeText={setImageUrl} 
+                autoCapitalize="none" 
+                style={[styles.input, { flex: 1, marginBottom: 0 }]} 
+              />
+              <TouchableOpacity style={styles.aiButton} onPress={onAnalyzeUrl} disabled={analyzing}>
+                <Text style={styles.aiButtonText}>{analyzing ? '...' : '✨ AI'}</Text>
+              </TouchableOpacity>
+            </View>
+            {analyzing && <Text style={styles.analyzingText}>🤖 Sedang menganalisis makanan Anda...</Text>}
           </View>
 
           <TextInput placeholder="Deskripsi" placeholderTextColor={colors.muted} value={description} onChangeText={setDescription} style={[styles.input, { marginTop: spacing.sm }]} />
@@ -487,6 +554,38 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontWeight: '800',
   },
+  aiSection: {
+    marginBottom: spacing.sm,
+    backgroundColor: '#f8f9fa',
+    padding: 10,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  label: {
+    color: colors.text,
+    fontWeight: '700',
+    marginBottom: 8,
+    fontSize: 14,
+  },
+  mediaButtons: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  mediaButton: {
+    flex: 1,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: radius.sm,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  mediaButtonText: {
+    color: colors.primary,
+    fontWeight: '700',
+  },
   aiRow: {
     flexDirection: 'row',
     gap: spacing.sm,
@@ -499,10 +598,18 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     justifyContent: 'center',
     alignItems: 'center',
+    minWidth: 50,
   },
   aiButtonText: {
     color: colors.white,
     fontWeight: '700',
     fontSize: 14,
+  },
+  analyzingText: {
+    marginTop: 8,
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: '600',
+    fontStyle: 'italic',
   },
 });
